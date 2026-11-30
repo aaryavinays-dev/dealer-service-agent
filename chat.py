@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 # 2. Import DefaultAzureCredential and AIProjectClient
 from azure.identity import DefaultAzureCredential
 from azure.ai.projects import AIProjectClient
+from azure.search.documents import SearchClient
 
 # 3. Load the .env file
 load_dotenv()
@@ -28,14 +29,31 @@ project = AIProjectClient(endpoint=endpoint, credential=DefaultAzureCredential()
 # 7. Get the OpenAI client (room service) from the project
 openai = project.get_openai_client()
 
+def search_recalls(query):
+    client = SearchClient(
+    endpoint=os.getenv("SEARCH_ENDPOINT"),
+    index_name="recalls",
+    credential=DefaultAzureCredential(),
+    )
+    results = client.search(search_text=query, top=3)
+
+    lines = []  
+    for doc in results:  
+        lines.append(f"{doc['id']}: {doc['make']} {doc['model']} {doc['year']} - {doc['problem']}")  
+    return "\n".join(lines)
+
+
+
 history = []
 while True:
     text = input("You: ")
     if text == "quit":
         break
     history.append({"role": "user", "content": text})       # user dict
+    context = search_recalls(text)    # what did the user just type?
+    turn_instructions = INSTRUCTIONS + "\n\nRecalls found:\n" + context
     try:
-        response = openai.responses.create(model=deployment, instructions=INSTRUCTIONS, input=history)
+        response = openai.responses.create(model=deployment, instructions=turn_instructions, input=history)
     except Exception as e:
         print(f"Error: {e}")
         history.pop()        # undo the user message
