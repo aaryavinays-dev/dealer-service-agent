@@ -1,5 +1,6 @@
 # 1. Import os, and load_dotenv from dotenv
 import os
+import openai
 from dotenv import load_dotenv
 
 # 2. Import DefaultAzureCredential and AIProjectClient
@@ -27,7 +28,7 @@ Keep answers to 6 lines or fewer."""
 project = AIProjectClient(endpoint=endpoint, credential=DefaultAzureCredential())
 
 # 7. Get the OpenAI client (room service) from the project
-openai = project.get_openai_client()
+llm = project.get_openai_client()
 
 def search_recalls(query):
     client = SearchClient(
@@ -47,15 +48,35 @@ def search_recalls(query):
 history = []
 while True:
     text = input("You: ")
-    if text == "quit":
+    if text.lower() in ["quit", "exit"]:
         break
     history.append({"role": "user", "content": text})       # user dict
     context = search_recalls(text)    # what did the user just type?
     turn_instructions = INSTRUCTIONS + "\n\nRecalls found:\n" + context
     try:
-        response = openai.responses.create(model=deployment, instructions=turn_instructions, input=history)
+        response = llm.responses.create(model=deployment, instructions=turn_instructions, input=history)
+
+    except openai.BadRequestError:
+        print("Agent: Sorry, I can't help with that request. Try asking about a recall.")
+        history.pop()
+        continue
+    except (openai.AuthenticationError, openai.PermissionDeniedError) as e:
+        print("[dev log] Auth/role problem:", e)
+        print("Agent: Something went wrong on our side. Please try again later.")
+        history.pop()
+        continue
+    except openai.NotFoundError as e:
+        print("[dev log] Check the deployment name:", e)
+        print("Agent: Something went wrong on our side. Please try again later.")
+        history.pop()
+        continue
+    except openai.RateLimitError:
+        print("Agent: We're busy right now, please try again in a minute.")
+        history.pop()
+        continue
     except Exception as e:
-        print(f"Error: {e}")
+        print("[dev log] Unexpected error:", e)
+        print("Agent: Something went wrong on our side. Please try again later.")
         history.pop()        # undo the user message
         continue             # back to "You:"
     print(response.output_text)  
