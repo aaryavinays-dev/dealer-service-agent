@@ -35,5 +35,31 @@ my experience at FordDirect and my own research.
 
 **Known limitation:** retrieved recalls are currently added to the instructions, which the guardrail doesn't scan. A direct attack in user input is blocked (tested), but an injection hidden in a recall relies on the model's own training. Planned fix: pass search results as tool output (Lab 3 agent).
 
+## How to run
+
+**You need**
+- Python 3.10+ and the Azure CLI, signed in with `az login` (the app uses keyless Entra ID auth, so there are no API keys)
+- A Microsoft Foundry project with a chat model deployed (this repo uses `gpt-5.4-mini`)
+- An Azure AI Search service with an index named `recalls`. Fields: `id` (key, string), `make`, `model`, `problem` (searchable strings), `year` (Int32). `upload_recalls.py` fills the index; it doesn't create it.
+- An Application Insights resource, for tracing
+- Roles for your account: **Azure AI User** on the Foundry project, and **Search Index Data Contributor** on the search service. Set the search service's API access control to role-based access (or both).
+
+**Steps**
+```bash
+git clone https://github.com/aaryavinays-dev/dealer-service-agent
+cd dealer-service-agent
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env             # Windows: copy .env.example .env, then fill in your values
+az login
+python upload_recalls.py         # loads data/sample_recalls.txt into the recalls index
+python chat.py                   # ask a question; type quit to exit
+```
+
+Try: *"Is there an open recall on a 2021 Ford F-150?"*
+
+The sample recalls are made up. One row contains a hidden prompt-injection line on purpose, to test the guardrail.
+
 ## Status
 v3: chat loop with history, RAG over Azure AI Search, custom guardrail, friendly error handling.
