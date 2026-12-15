@@ -1,5 +1,6 @@
 # 1. Import os, and load_dotenv from dotenv
 import os
+import time
 import openai
 from dotenv import load_dotenv
 
@@ -44,7 +45,6 @@ search_client = SearchClient(
     )
 
 def search_recalls(query):
-
     results = search_client.search(search_text=query, top=3)
 
     lines = []  
@@ -52,7 +52,14 @@ def search_recalls(query):
         lines.append(f"{doc['id']}: {doc['make']} {doc['model']} {doc['year']} - {doc['problem']}")  
     return "\n".join(lines)
 
-
+def call_model(instructions):
+    for attempt in range(3):
+        try:
+         return llm.responses.create(model=deployment, instructions=instructions, input=history)
+        except openai.RateLimitError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 history = []
 while True:
@@ -66,9 +73,10 @@ while True:
             context = search_recalls(text)    # what did the user just type?
         turn_span.set_attribute("recalls.found", bool(context))
         turn_instructions = INSTRUCTIONS + "\n\nRecalls found:\n" + context
+        
         try:
             with tracer.start_as_current_span("model_call"):
-                response = llm.responses.create(model=deployment, instructions=turn_instructions, input=history)
+             response = call_model(turn_instructions)
 
         except openai.BadRequestError:
             print("Agent: Sorry, I can't help with that request. Try asking about a recall.")
