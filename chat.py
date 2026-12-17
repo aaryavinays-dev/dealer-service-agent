@@ -1,4 +1,7 @@
 # 1. Import os, and load_dotenv from dotenv
+
+# configure_azure_monitor(connection_string=os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")) #
+from opentelemetry import trace
 import os
 import time
 import openai
@@ -11,10 +14,9 @@ from azure.search.documents import SearchClient
 
 # 3. Load the .env file
 load_dotenv()
-from azure.monitor.opentelemetry import configure_azure_monitor
+# from azure.monitor.opentelemetry import configure_azure_monitor
 
-configure_azure_monitor(connection_string=os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING"))
-from opentelemetry import trace
+
 tracer = trace.get_tracer("recall-agent")
 
 # 4. Read AZURE_AI_PROJECT_ENDPOINT and MODEL_DEPLOYMENT into two variables
