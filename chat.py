@@ -3,6 +3,7 @@
 # configure_azure_monitor(connection_string=os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")) #
 from opentelemetry import trace
 import os
+import json
 import time
 import openai
 from dotenv import load_dotenv
@@ -31,7 +32,18 @@ Only answer questions about safety recalls and vehicle service.
 Never make up recall numbers, dates, or repair steps.
 If you don't know, say so, explain why, and say what information you need (for example, the VIN).
 Keep answers to 6 lines or fewer."""
-
+TOOLS = [{
+    "type": "function",
+    "name": "search_recalls",            # must match your Python function's name exactly
+    "description": "Search the dealer recall database. Use this when the user asks about recalls for a vehicle.",     # one sentence: WHEN should the model use this?
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Vehicle year, make, model and problem to search for, e.g. 2020 Honda Civic brakes"}
+        },
+        "required": ["query"]
+    }
+}]
 credential = DefaultAzureCredential()
 
 # 5. Create the project client (the front desk) with the endpoint and an ID card
@@ -57,7 +69,7 @@ def search_recalls(query):
 def call_model(instructions):
     for attempt in range(3):
         try:
-         return llm.responses.create(model=deployment, instructions=instructions, input=history)
+         return llm.responses.create(model=deployment, instructions=instructions, input=history, tools = TOOLS)
         except openai.RateLimitError:
             if attempt == 2:
                 raise
@@ -70,15 +82,31 @@ while True:
         break
     with tracer.start_as_current_span("chat_turn") as turn_span:
         turn_span.set_attribute("user.question", text)
-        history.append({"role": "user", "content": text})       # user dict
-        with tracer.start_as_current_span("search_recalls"):
-            context = search_recalls(text)    # what did the user just type?
-        turn_span.set_attribute("recalls.found", bool(context))
-        turn_instructions = INSTRUCTIONS + "\n\nRecalls found:\n" + context
-        
+        history.append({"role": "user", "content": text})
+
         try:
+            # CALL 1: question + tool menu
             with tracer.start_as_current_span("model_call"):
-             response = call_model(turn_instructions)
+                response = call_model(INSTRUCTIONS)
+
+            # Did the model ask for a tool?
+            calls = [item for item in response.output if item.type == "function_call"]
+            if calls:
+                history += response.output              # keep the model's request in history
+                for call in calls:
+                    args = json.loads(call.arguments)   # '{"query": "..."}' -> dict
+                    print(f"[dev log] Model asked: {call.name}({args})")
+                    with tracer.start_as_current_span("search_recalls"):
+                        result = search_recalls(args["query"])
+                    turn_span.set_attribute("recalls.found", bool(result))
+                    history.append({
+                        "type": "function_call_output",
+                        "call_id": call.call_id,         # links the result to the request
+                        "output": result or "No matching recalls found.",
+                    })
+                # CALL 2: same history + the tool output -> final answer
+                with tracer.start_as_current_span("model_call"):
+                    response = call_model(INSTRUCTIONS)
 
         except openai.BadRequestError:
             print("Agent: Sorry, I can't help with that request. Try asking about a recall.")
@@ -101,8 +129,9 @@ while True:
         except Exception as e:
             print("[dev log] Unexpected error:", e)
             print("Agent: Something went wrong on our side. Please try again later.")
-            history.pop()        # undo the user message
-            continue             # back to "You:"
-        print(response.output_text)
-        print(f"Tokens in: {response.usage.input_tokens}, out: {response.usage.output_tokens}, total: {response.usage.total_tokens}")                 # the bot's answer
-        history.append({"role":"assistant", "content": response.output_text})          # assistant dict
+            history.pop()
+            continue
+
+        print("Agent:", response.output_text)
+        print(f"Tokens in: {response.usage.input_tokens}, out: {response.usage.output_tokens}, total: {response.usage.total_tokens}")
+        history.append({"role": "assistant", "content": response.output_text})
