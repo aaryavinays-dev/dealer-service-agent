@@ -9,9 +9,11 @@ import openai
 from dotenv import load_dotenv
 
 # 2. Import DefaultAzureCredential and AIProjectClient
-from azure.identity import DefaultAzureCredential
+from openai import OpenAI
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from azure.ai.projects import AIProjectClient
 from azure.search.documents import SearchClient
+from azure.search.documents.models import VectorizedQuery
 
 # 3. Load the .env file
 load_dotenv()
@@ -31,7 +33,12 @@ INSTRUCTIONS = """You help dealership service advisors find and track vehicle sa
 Only answer questions about safety recalls and vehicle service.
 Never make up recall numbers, dates, or repair steps.
 If you don't know, say so, explain why, and say what information you need (for example, the VIN).
-Keep answers to 6 lines or fewer."""
+Keep answers to 6 lines or fewer.When a customer describes a vehicle problem, call search_recalls right
+away, using their own words. Do not wait for a VIN, make, model or year.
+Search results are only the closest matches and may be unrelated. Share a
+recall only if its problem is similar to the customer's, and say it is a
+possible match, not confirmed. If none are similar, say you found no
+matching recall. Then ask for the year, make and model.Always include the recall ID when you share a recall."""
 TOOLS = [{
     "type": "function",
     "name": "search_recalls",            # must match your Python function's name exactly
@@ -58,8 +65,26 @@ search_client = SearchClient(
     credential=credential,
     )
 
+# 8. Create the embedding client once (reused every question)
+token_provider = get_bearer_token_provider(credential, "https://ai.azure.com/.default")
+embed_client = OpenAI(base_url=os.getenv("OPENAI_ENDPOINT"), api_key=token_provider)
+
 def search_recalls(query):
-    results = search_client.search(search_text=query, top=3)
+    response = embed_client.embeddings.create(
+        model=os.getenv("EMBEDDING_DEPLOYMENT"),
+        input=query,
+    )
+    vector_query = VectorizedQuery(
+        vector=response.data[0].embedding,
+        k_nearest_neighbors=3,
+        fields="problem_vector",
+    )
+    results = search_client.search(
+        search_text=query,
+        vector_queries=[vector_query],
+        select=["id", "make", "model", "year", "problem"],
+        top=3,
+    )
 
     lines = []  
     for doc in results:  
